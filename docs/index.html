@@ -148,6 +148,7 @@
       <h3>要知道的限制</h3>
       <ul>
         <li>在镜像里写 <code>node_modules</code>，会写进来源</li>
+        <li>镜像不运行项目自己的安装脚本（<code>prepare</code>、<code>postinstall</code>），比如 husky 的提交钩子要在 worktree 里手动装；搭完镜像时会列出这些脚本</li>
         <li>来源 worktree 被删，镜像会悬空；运行 <code>wt-deps ensure</code> 修复</li>
         <li>pnpm 11 及以上要先设 <code>verifyDepsBeforeRun: false</code> 才搭镜像，否则 <code>pnpm run</code> 前的自动安装会写进来源</li>
         <li>只在 macOS 上测过</li>

@@ -12,7 +12,7 @@ sys.path.insert(0, HERE)
 import wt_deps as w  # noqa: E402
 import wt_deps_hooks as h  # noqa: E402
 from test_wt_deps import (FakeProbe, _add_wt, _append, _git, _install_bun, _iso, _snapshot,  # noqa: E402
-                          _write_marker, make_escaping_worktree, make_repo)  # 副作用：tempfile.tempdir 指向会话级临时根
+                          _touch, _write_marker, make_escaping_worktree, make_repo)  # 副作用：tempfile.tempdir 指向会话级临时根
 
 # 用跑测试的解释器启动钩子：在 /usr/bin/python3 下跑套件时，钩子入口也在 3.9 下跑
 HOOK = [sys.executable, "-I", "-B", os.path.join(HERE, "wt_deps_hooks.py")]
@@ -252,6 +252,29 @@ class SessionStartTests(unittest.TestCase):
         msg = start(wt, "resume")
         self.assertEqual(msg, "wt-deps: " + h.MSG_MIRROR_NOTICE)
         self.assertEqual(_snapshot(wt), before); self.assertEqual(w.mode(wt), "building")
+
+    def test_session_start_names_install_scripts_the_mirror_did_not_run(self):
+        scripts = json.dumps({"scripts": {"prepare": "husky"}})
+        main, wt = make_repo("yarn")
+        _touch(wt, "package.json", scripts)
+        _touch(wt, "packages/ui/package.json", json.dumps({"scripts": {"postinstall": "x"}}))
+        tail = h.MSG_MIRROR_NOTICE + h.MSG_SCRIPTS % ". (prepare), packages/ui (postinstall)"
+        msg = start(wt, auto_mirror=True)                                 # 刚搭好
+        self.assertTrue(msg.startswith("wt-deps: mirrored "), msg); self.assertTrue(msg.endswith("。" + tail), msg)
+        self.assertEqual(start(os.path.join(wt, "packages"), "resume"), "wt-deps: " + tail)   # 之后每个会话都说
+        _append(os.path.join(main, "yarn.lock"), "y")
+        self.assertEqual(start(wt), "wt-deps: " + h.MSG_STALE + tail)     # 过期的警告在前
+        for part in ("安装脚本", "没有运行", "提交钩子", "node_modules"):
+            self.assertIn(part, h.MSG_SCRIPTS)
+        main, wt = make_repo("yarn"); _touch(wt, "package.json", scripts)  # 别人正在搭
+        _write_marker(wt, {"state": "building", "dirs": ["node_modules"], "created": _iso(1)})
+        self.assertEqual(start(wt, "resume"), "wt-deps: " + h.MSG_MIRROR_NOTICE + h.MSG_SCRIPTS % ". (prepare)")
+        main, wt = make_repo("yarn"); _touch(wt, "package.json", scripts)  # 要真实安装：安装时自己会跑，不提
+        _append(os.path.join(wt, "yarn.lock"), "x")
+        self.assertEqual(start(wt, auto_mirror=True), h.MSG_NEEDS_INSTALL)
+        main, wt = make_repo("yarn"); _touch(wt, "package.json", scripts)  # 经过真实的钩子入口
+        p = run_hook("session-start", {"source": "startup", "cwd": wt}, "--auto-mirror")
+        self.assertEqual(p.returncode, 0); self.assertTrue(p.stdout.endswith(h.MSG_SCRIPTS % ". (prepare)" + "\n"), p.stdout)
 
     def test_session_start_contract(self):
         main, wt = make_repo("yarn")

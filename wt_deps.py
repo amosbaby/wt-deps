@@ -41,6 +41,13 @@ _USAGE = "usage: wt-deps {ensure|detach|status} [--no-install] [path]"
 MSG_BEING_BUILT = _PREFIX + "ok: mirror is being built by another process"
 BUILD_HINT = (_PREFIX + "hint: if this repo has workspace packages that must be built first, build them before "
               "typecheck (the same is true with a real install)")
+# 包管理器做本地安装时会跑的、项目自己的脚本：npm 文档 Life Cycle Operation Order 里 npm install 的清单，
+# pnpm、yarn 1 文档列的都在其中。镜像不调用包管理器，这些都没跑
+INSTALL_SCRIPTS = ("preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare")
+SCRIPTS_SHOWN = 8  # 提示里最多列几个目录
+SCRIPTS_NOTE = (_PREFIX + "note: the repo's own install scripts were not run in this mirror: %s. If you need what "
+                "they set up (git hooks, generated files), run them here yourself with the package manager's "
+                "\"run <script>\"; do not run one that writes into node_modules")
 
 
 class Skip(Exception):
@@ -164,14 +171,46 @@ def file_sha256(path: str) -> Optional[str]:
     return h.hexdigest()
 
 
-def mirror_dirs(repo: Repo) -> List[str]:
-    out = _git(repo.worktree, "ls-files", "-z", "--", "package.json", "*/package.json")
-    pkg_dirs = {""}  # 根目录总是第一个候选
+def _pkg_dirs(root: str) -> List[str]:
+    """root 里被跟踪的 package.json 所在的目录（相对路径）；根目录 "" 总在，排在最前。"""
+    out = _git(root, "ls-files", "-z", "--", "package.json", "*/package.json")
+    pkg_dirs = {""}
     for rel in out.decode("utf-8", "surrogateescape").split("\0"):
         if rel:
             pkg_dirs.add(os.path.dirname(rel))
+    return sorted(pkg_dirs)
+
+
+def skipped_scripts(path: str) -> List[str]:
+    """path 所在 worktree 里，安装时本来会跑、镜像没跑的脚本，每个目录一项，如 ". (prepare)"。读不了的一律跳过，不报错。"""
+    try:
+        root = find_worktree_root(path)
+        dirs = _pkg_dirs(root) if root else []
+    except (RuntimeError, OSError):
+        return []
     result = []
-    for d in sorted(pkg_dirs):  # "" 排序在最前
+    for d in dirs:
+        try:
+            with open(os.path.join(root, d, "package.json"), encoding="utf-8") as f:
+                scripts = json.load(f)["scripts"]
+        except (OSError, ValueError, LookupError, TypeError):
+            continue
+        names = [n for n in INSTALL_SCRIPTS if isinstance(scripts, dict) and isinstance(scripts.get(n), str) and scripts[n]]
+        if names:
+            result.append("%s (%s)" % (d or ".", ", ".join(names)))
+    return result
+
+
+def skipped_scripts_text(path: str) -> str:
+    """skipped_scripts 拼成一句，最多列 SCRIPTS_SHOWN 个目录；没有就是空串。"""
+    items = skipped_scripts(path)
+    more = len(items) - SCRIPTS_SHOWN
+    return ", ".join(items[:SCRIPTS_SHOWN] + (["+%d more" % more] if more > 0 else []))
+
+
+def mirror_dirs(repo: Repo) -> List[str]:
+    result = []
+    for d in _pkg_dirs(repo.worktree):
         rel = os.path.join(d, _NM) if d else _NM
         if _is_real_dir(os.path.join(repo.main, rel)):
             result.append(rel)
@@ -502,6 +541,9 @@ def main(argv: List[str]) -> int:
     _out(sys.stdout, msg)
     if cmd == "ensure" and msg.startswith(_PREFIX + "mirrored "):
         _out(sys.stdout, BUILD_HINT)
+        skipped = skipped_scripts_text(path)
+        if skipped:
+            _out(sys.stdout, SCRIPTS_NOTE % skipped)
     return code
 
 

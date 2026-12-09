@@ -69,6 +69,8 @@ MSG_MIRROR_NOTICE = ("本 worktree 的依赖（node_modules）是同仓库另一
                      "要改依赖或运行 dev server，先运行 ~/.claude/orca-workflow/wt-deps detach。"
                      "如果仓库里有需要先构建的工作区包，先构建它们再 typecheck——真实安装时也一样。"
                      "如果突然有大量模块找不到，多半是镜像来源被删了：运行 ~/.claude/orca-workflow/wt-deps ensure。")
+MSG_SCRIPTS = ("镜像没有运行仓库自己的安装脚本：%s。需要它们的效果时（比如 husky 的提交钩子、生成的文件），"
+               "在对应目录用包管理器的 run 手动运行（如 pnpm run prepare）；会往 node_modules 里写东西的不要在镜像里跑。")
 MSG_STALE = ("镜像已过期（锁文件变了，或镜像来源已不可用），typecheck 结果可能与真实依赖不一致；运行 "
              "~/.claude/orca-workflow/wt-deps ensure 重新对齐（能镜像就重建镜像，否则做真实安装）。")
 MSG_DANGLING = ("wt-deps: 本 worktree 的 node_modules 是浅镜像，但现在核对不了它（%s），镜像里的链接可能已悬空；"
@@ -230,13 +232,19 @@ def guard_reason(data: dict) -> Optional[str]:
     return None
 
 
-def _mirrored_or_needs_install(code: int, msg: str) -> Optional[str]:
+def _notice(root: str) -> str:
+    """镜像说明；仓库有安装时才会跑的脚本时，补一句它们没跑。"""
+    skipped = _wt().skipped_scripts_text(root)
+    return MSG_MIRROR_NOTICE + (MSG_SCRIPTS % skipped if skipped else "")
+
+
+def _mirrored_or_needs_install(root: str, code: int, msg: str) -> Optional[str]:
     """ensure(install=False) 的结果翻成给模型看的话。"""
     wt = _wt()
     if msg.startswith(_PREFIX + "mirrored "):
-        return "%s。%s" % (msg, MSG_MIRROR_NOTICE)
+        return "%s。%s" % (msg, _notice(root))
     if msg == wt.MSG_BEING_BUILT:
-        return _PREFIX + MSG_MIRROR_NOTICE
+        return _PREFIX + _notice(root)
     if code == wt.EXIT_NEEDS_INSTALL:
         return MSG_NEEDS_INSTALL
     if code == wt.EXIT_ERR:
@@ -258,12 +266,12 @@ def session_start_message(data: dict, auto_mirror: bool = False) -> Optional[str
     if cur == "real" or (cur == "none" and not auto_mirror):
         return None
     if cur in ("none", "building"):  # building：旧的中断标记会被修好，年轻的（别人在搭）不动
-        return _mirrored_or_needs_install(*wt.ensure(root, install=False))
+        return _mirrored_or_needs_install(root, *wt.ensure(root, install=False))
     try:  # mirror：只说明现状，不改动
         repo = wt.resolve(root)
     except wt.Skip as e:
         return MSG_DANGLING % e
-    return _PREFIX + (MSG_STALE if wt.is_stale(repo) else "") + MSG_MIRROR_NOTICE
+    return _PREFIX + (MSG_STALE if wt.is_stale(repo) else "") + _notice(root)
 
 
 def _warn(text: str) -> None:

@@ -119,6 +119,7 @@ wt-deps {ensure|detach|status} [--no-install] [path]
 - 直接运行包管理器装的 worktree 没有安装戳，不会被当成来源。
 - 来源 worktree 被删除后，依赖它的镜像会悬空，表现为大量模块找不到；运行 `wt-deps ensure` 会换一个来源或做真实安装。
 - 在镜像里跑会往 `node_modules` 里写的构建，会写进来源。
+- 镜像不调用包管理器，项目自己的安装脚本（`prepare`、`postinstall`）不会运行。实测：一个用 husky 9 的 pnpm 仓库，真实安装后有 `.husky/_`，镜像的 worktree 里没有，提交钩子不会触发；在镜像里手动运行 `pnpm run prepare` 能装上，来源没有变化。`ensure` 搭完镜像会多打一行，列出各个 `package.json` 里这类脚本（`preinstall`、`install`、`postinstall`、`prepublish`、`preprepare`、`prepare`、`postprepare`，即 [npm 文档](https://docs.npmjs.com/cli/v11/using-npm/scripts#life-cycle-operation-order)里 `npm install` 会跑的那些）；会话启动钩子的说明里也带。工具只提示，不替你运行：有的脚本会往 `node_modules` 里写。
 - 在镜像里绕过拦截直接改依赖，会改到来源。实测：pnpm 的 `remove` 会删掉来源 `.pnpm` 里的包，`add`、`install`、`prune`、`rebuild`、`fetch` 也都会写进来源；npm 的 `install`、`uninstall`、`prune` 会改写来源的 `.bin`，并把 worktree 变成一半真实安装、一半镜像。`npm ci` 没有这个问题，它先删掉整个 `node_modules`。
 - pnpm 会不会自动安装只在搭镜像时检查一次。镜像搭好之后才把 pnpm 升到 11、或改了 `verifyDepsBeforeRun`，不会被发现；这时先 `wt-deps detach`。
 - 主工作区当来源时不查安装戳：主工作区换了锁文件却没重装依赖时，镜像会跟着不一致。
@@ -139,4 +140,4 @@ bun 和 pnpm 各有一个全局存储功能，解决的是同一个问题，而�
 python3 -m unittest test_wt_deps test_wt_deps_hooks
 ```
 
-共 87 个测试，都在临时目录里用假仓库运行，不联网、不做真实安装。
+共 94 个测试，都在临时目录里用假仓库运行，不联网、不做真实安装。

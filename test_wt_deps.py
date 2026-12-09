@@ -666,6 +666,71 @@ class NpmPnpmTests(unittest.TestCase):
             self.assertIsNone(w._probe([sys.executable, "-c", "import time; time.sleep(5)"], cwd))
 
 
+class InstallScriptsTests(unittest.TestCase):                # 镜像不调用包管理器：项目自己的安装脚本没跑，要说出来
+    def test_lists_install_scripts_of_tracked_packages_in_this_worktree(self):
+        main, wt = make_repo("pnpm")
+        _touch(main, "package.json", json.dumps({"scripts": {"prepare": "only-in-the-source"}}))
+        self.assertEqual(w.skipped_scripts(wt), [])                        # 看的是 worktree 自己的 package.json
+        _touch(wt, "package.json", json.dumps({"scripts": {"build": "tsc", "prepare": "husky", "postinstall": ""}}))
+        _touch(wt, "packages/a/package.json", json.dumps({"scripts": {"postinstall": "wxt prepare", "preinstall": "x"}}))
+        _touch(wt, "packages/b/package.json", "{ not json")
+        _touch(wt, "scratch/package.json", json.dumps({"scripts": {"prepare": "untracked"}}))
+        expected = [". (prepare)", "packages/a (preinstall, postinstall)"]
+        self.assertEqual(w.skipped_scripts(wt), expected)
+        self.assertEqual(w.skipped_scripts(os.path.join(wt, "packages", "a")), expected)   # 从子目录问也一样
+
+    def test_every_install_lifecycle_name_counts_and_nothing_else(self):
+        main, wt = make_repo("npm")
+        names = ["preinstall", "install", "postinstall", "prepublish", "preprepare", "prepare", "postprepare"]
+        scripts = dict({n: "x" for n in reversed(names)}, test="x", build="x", postbuild="x", prepublishOnly="x")
+        _touch(wt, "package.json", json.dumps({"scripts": scripts}))
+        self.assertEqual(w.skipped_scripts(wt), [". (%s)" % ", ".join(names)])
+
+    def test_odd_package_json_and_non_repo_never_raise(self):
+        main, wt = make_repo("yarn")
+        for text in ("[]", '"x"', "", '{"scripts": ["prepare"]}', '{"scripts": {"prepare": 1}}', '{"scripts": null}'):
+            _touch(wt, "package.json", text)
+            self.assertEqual(w.skipped_scripts(wt), [], text)
+        with open(os.path.join(wt, "package.json"), "wb") as f:
+            f.write(b'{"scripts": {"prepare": "\xff"}}')
+        self.assertEqual(w.skipped_scripts(wt), [])
+        os.remove(os.path.join(wt, "package.json"))
+        self.assertEqual(w.skipped_scripts(wt), [])
+        self.assertEqual(w.skipped_scripts(tempfile.mkdtemp()), [])        # 不在 git 仓库里
+        self.assertEqual(w.skipped_scripts_text(tempfile.mkdtemp()), "")
+
+    def test_text_is_capped(self):
+        main, wt = make_repo("yarn")
+        for i in range(w.SCRIPTS_SHOWN + 2):
+            _touch(wt, "packages/p%02d/package.json" % i, json.dumps({"scripts": {"prepare": "x"}}))
+        _git(wt, "add", "-A")
+        full = w.skipped_scripts(wt)
+        self.assertEqual(len(full), w.SCRIPTS_SHOWN + 2)
+        self.assertEqual(w.skipped_scripts_text(wt), ", ".join(full[:w.SCRIPTS_SHOWN]) + ", +2 more")
+        os.remove(os.path.join(wt, "packages/p00/package.json")); os.remove(os.path.join(wt, "packages/p01/package.json"))
+        self.assertEqual(w.skipped_scripts_text(wt), ", ".join(full[2:]))  # 正好够数：不写 more
+
+    def test_cli_ensure_names_them_once_a_mirror_is_built(self):
+        main, wt = make_repo("yarn")
+        _touch(wt, "package.json", json.dumps({"scripts": {"prepare": "husky"}}))
+        _touch(wt, "packages/ui/package.json", json.dumps({"scripts": {"postinstall": "x"}}))
+        code, out, err, installs = run_cli(["ensure", "--no-install"], os.path.join(wt, "packages"))
+        lines = out.splitlines()
+        self.assertEqual((code, len(lines), err, installs), (0, 3, "", []), out)
+        self.assertEqual(lines[1:], [w.BUILD_HINT, w.SCRIPTS_NOTE % ". (prepare), packages/ui (postinstall)"])
+        for part in ("install scripts", "not run", "node_modules"):
+            self.assertIn(part, w.SCRIPTS_NOTE)
+        self.assertEqual(run_cli(["ensure", "--no-install", wt], main)[1], "wt-deps: ok: mirror present\n")
+
+    def test_cli_says_nothing_when_a_real_install_runs_them(self):
+        main, wt = make_repo("yarn")
+        _touch(wt, "package.json", json.dumps({"scripts": {"prepare": "husky"}}))
+        _append(os.path.join(main, "yarn.lock"), "x")                      # 没有来源：走真实安装
+        code, out, err, installs = run_cli(["ensure", wt], main)
+        self.assertEqual((code, out, len(installs)),
+                         (0, "wt-deps: no installed checkout with the same lockfile: real install done\n", 1))
+
+
 class CliTests(unittest.TestCase):                           # F3 / F7 / F10
     def test_help_anywhere_prints_usage_and_does_nothing(self):
         main, wt = make_repo("bun"); w.ensure(wt)
