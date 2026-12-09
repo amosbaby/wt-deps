@@ -11,8 +11,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import wt_deps as w  # noqa: E402
 import wt_deps_hooks as h  # noqa: E402
-from test_wt_deps import (_add_wt, _append, _git, _install_bun, _iso, _snapshot, _write_marker,  # noqa: E402
-                          make_repo, make_npm_worktree)  # 副作用：tempfile.tempdir 指向会话级临时根
+from test_wt_deps import (FakeProbe, _add_wt, _append, _git, _install_bun, _iso, _snapshot,  # noqa: E402
+                          _write_marker, make_escaping_worktree, make_repo)  # 副作用：tempfile.tempdir 指向会话级临时根
 
 # 用跑测试的解释器启动钩子：在 /usr/bin/python3 下跑套件时，钩子入口也在 3.9 下跑
 HOOK = [sys.executable, "-I", "-B", os.path.join(HERE, "wt_deps_hooks.py")]
@@ -49,6 +49,39 @@ class GuardTests(unittest.TestCase):
         self.assertIsNone(bash("bun add zod", main))                       # 主工作区不拦
         _, real = make_repo("bun"); os.makedirs(os.path.join(real, "node_modules"))
         self.assertIsNone(bash("bun add zod", real))                       # 真实安装的 worktree 不拦
+
+    def test_guard_npm_and_pnpm_mirrors(self):
+        # 子命令依据 npm、pnpm 官方命令文档；pnpm 的 add / remove / install / prune / rebuild / fetch 实测会写进来源
+        main, n = make_repo("npm"); w.ensure(n)
+        _, p = make_repo("pnpm"); w.ensure(p, probe=FakeProbe("false"))
+        self.assertEqual((w.mode(n), w.mode(p)), ("mirror", "mirror"))
+        blocked = {n: ("npm install", "npm i lodash", "npm ci", "npm uninstall lodash", "npm r lodash", "npm update",
+                       "npm u", "npm prune", "npm rebuild", "npm rb", "npm dedupe", "npm ddp", "npm link ../x",
+                       "npm ln ../x", "npm unlink x", "npm install-test", "npm it", "npm cit", "npm clean-install",
+                       "npm audit fix", "npm audit fix --force", "npm -w ui install x", "npm --workspace ui i x",
+                       "npm --workspace=ui install x", "npm install x -w ui", "npm --workspaces install"),
+                   p: ("pnpm install", "pnpm i", "pnpm add x", "pnpm -w add x", "pnpm -r install",
+                       "pnpm --filter a add x", "pnpm remove x", "pnpm rm x", "pnpm update", "pnpm up -r",
+                       "pnpm prune", "pnpm rebuild", "pnpm rb", "pnpm fetch", "pnpm dedupe", "pnpm link ../x",
+                       "pnpm unlink", "pnpm install-test", "pnpm it", "pnpm patch-commit /tmp/x", "pnpm ci",
+                       "pnpm clean-install")}
+        allowed = {n: ("npm run build", "npm run rebuild", "npm test", "npm audit", "npm audit signatures",
+                       "npm -w ui run build", "npm run build -w ui", "npm exec tsc", "npx tsc --noEmit",
+                       "npm view lodash version", "npm pkg get name", "npm ls", "npm install -g x",
+                       "yarn rebuild", "yarn prune", "bun run fetch", "yarn fetch"),   # 别的包管理器里这些只是脚本名
+                   p: ("pnpm run build", "pnpm run prune", "pnpm build", "pnpm exec tsc", "pnpm -w run build",
+                       "pnpm --filter a run build", "pnpm dlx cowsay hi", "pnpm audit", "pnpm audit --fix",
+                       "pnpm store prune", "pnpm ls", "pnpm why react", "pnpm add -g x", "pnpm import")}
+        for wt in (n, p):
+            for cmd in blocked[wt]:
+                self.assertIn("shallow mirror of " + os.path.realpath(main if wt == n else os.path.join(os.path.dirname(p), "main")),
+                              bash(cmd, wt) or "", cmd)
+            for cmd in allowed[wt]:
+                self.assertIsNone(bash(cmd, wt), cmd)
+        self.assertIsNotNone(bash("pnpm --dir %s add x" % p, "/"))          # pnpm 的 --dir 和 -C 一样指定目录
+        self.assertIsNotNone(bash("pnpm --dir=%s install" % p, "/"))
+        self.assertIsNotNone(bash("npm --prefix %s install" % n, "/"))
+        self.assertIsNone(bash("pnpm --dir %s run build" % p, "/"))
 
     def test_guard_follows_cd_and_cwd_flag(self):         # Review Focus 4
         main, wt = make_repo("bun"); w.ensure(wt)
@@ -147,8 +180,22 @@ class SessionStartTests(unittest.TestCase):
         self.assertEqual(msg, h.MSG_NEEDS_INSTALL); self.assertIn("wt-deps ensure", msg)
         self.assertEqual(w.mode(wt), "none")
 
+    def test_session_start_mirrors_npm(self):
+        main, wt = make_repo("npm")
+        msg = start(wt, auto_mirror=True)
+        self.assertTrue(msg.startswith("wt-deps: mirrored ")); self.assertMirrorNotice(msg)
+        self.assertEqual(w.mode(wt), "mirror")
+
+    def test_session_start_pnpm_that_cannot_be_asked_needs_install(self):
+        # 没有可用的 pnpm（或它会在脚本前自动安装）时不搭镜像，提示走 wt-deps ensure
+        main, wt = make_repo("pnpm")
+        with mock.patch.object(w, "_probe", lambda cmd, cwd: None):
+            msg = start(wt, auto_mirror=True)
+        self.assertEqual(msg, h.MSG_NEEDS_INSTALL)
+        self.assertEqual(w.mode(wt), "none")
+
     def test_session_start_layout_not_mirrorable(self):
-        main, wt = make_npm_worktree()
+        main, wt = make_escaping_worktree()
         msg = start(wt, auto_mirror=True)
         self.assertIn("wt-deps ensure", msg); self.assertIn("包管理器布局不支持", msg)
         self.assertEqual(w.mode(wt), "none")

@@ -4,10 +4,13 @@
 其他 worktree（见 _pick_source）。
 
 浅镜像规则：
-- 相对软链接原样照抄（保持指向 worktree 自己的 .bun / packages）
+- 相对软链接原样照抄（保持指向 worktree 自己的 .bun / .pnpm / packages）
 - @scope 真实目录下探一层，其余真实目录和文件软链到来源的绝对路径
-- 点开头的项只镜像 MIRROR_DOT，其余（.cache、.tmp、.DS_Store 等）留给 worktree 自己写
+- 点开头的项只镜像 MIRROR_DOT，其余（.cache、.tmp、.DS_Store、包管理器自己的状态文件等）留给 worktree 自己写
 - 不会跟随软链接去删除或写入主工作区
+
+bun、yarn、npm、pnpm 的锁文件都认。两种情况不搭镜像、改做真实安装（见 _blocker 和 _dangling）：
+pnpm 会在跑脚本前自动安装；照抄的链接在 worktree 里会悬空。
 """
 import hashlib
 import json
@@ -20,9 +23,10 @@ from typing import List, NamedTuple, Optional, Tuple
 
 MARKER = ".wt-deps-mirror"
 STAMP = ".wt-deps-installed"  # 真实安装成功后写在根 node_modules 里：这份依赖是按哪个锁文件装的
-MIRROR_DOT = (".bin", ".bun")
+MIRROR_DOT = (".bin", ".bun", ".pnpm")  # .bun / .pnpm：bun、pnpm 放所有包实体的目录
 LOCKFILES = ("bun.lock", "bun.lockb", "yarn.lock", "pnpm-lock.yaml", "package-lock.json")
-MIRRORABLE = ("bun.lock", "bun.lockb", "yarn.lock")
+PNPM_AUTO_INSTALL_MAJOR = 11  # 从这个主版本起 verifyDepsBeforeRun 默认是 install（10.34.9 实测不会，11.0.0 会）
+PROBE_TIMEOUT_S = 8
 
 EXIT_OK, EXIT_ERR, EXIT_NEEDS_INSTALL = 0, 1, 3
 INSTALL_CMDS = {"bun.lock": ["bun", "install", "--frozen-lockfile"], "bun.lockb": ["bun", "install", "--frozen-lockfile"],
@@ -49,6 +53,10 @@ class _Partial(RuntimeError):
     def __init__(self, rel: str):
         super().__init__("partial node_modules at %s: remove that directory (in a former mirror it holds only "
                          "symlinks), then rerun wt-deps ensure" % rel)
+
+
+class _Unmirrorable(RuntimeError):
+    """来源的布局不能镜像；str(e) 是原因。调用方应改做真实安装。"""
 
 
 class Repo(NamedTuple):
@@ -241,6 +249,19 @@ def _mirror_one(repo: Repo, rel: str) -> int:
     return n
 
 
+def _dangling(repo: Repo, dirs: List[str]) -> Optional[str]:
+    """镜像里第一条「在来源里能解析、在这里却悬空」的链接（相对 worktree 的路径）；没有返回 None。
+    照抄的相对链接指向 worktree 里没有的东西时会这样：pnpm 的全局或自定义位置的虚拟仓库、npm 的 linked 布局。"""
+    for rel in dirs:
+        for d, subdirs, files in os.walk(os.path.join(repo.worktree, rel)):  # os.walk 不跟随软链接
+            for name in sorted(subdirs + files):
+                path = os.path.join(d, name)
+                inner = os.path.relpath(path, repo.worktree)
+                if os.path.islink(path) and not os.path.exists(path) and os.path.exists(os.path.join(repo.main, inner)):
+                    return inner
+    return None
+
+
 def build_mirror(repo: Repo) -> int:
     dirs = mirror_dirs(repo)
     real_wt = os.path.realpath(repo.worktree)
@@ -268,6 +289,10 @@ def build_mirror(repo: Repo) -> int:
     n = 0
     for rel in dirs:
         n += _mirror_one(repo, rel)
+    bad = _dangling(repo, dirs)
+    if bad is not None:
+        remove_mirror(repo.worktree)
+        raise _Unmirrorable("layout not mirrorable (%s would dangle)" % bad)
     marker["state"] = "ready"
     _write_marker(repo.worktree, marker)
     return n
@@ -335,7 +360,34 @@ def _install(worktree: str, lockfile: str, run) -> Optional[str]:
     return None
 
 
-def ensure(path: str, install: bool = True, run=subprocess.call) -> Tuple[int, str]:
+def _probe(cmd: List[str], cwd: str) -> Optional[str]:
+    """跑一条只读的查询命令，返回去掉首尾空白的输出；跑不起来、超时或退出码非零返回 None。"""
+    try:
+        p = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=PROBE_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout.decode("utf-8", "replace").strip() if p.returncode == 0 else None
+
+
+def _blocker(repo: Repo, probe) -> Optional[str]:
+    """不该给这个 worktree 搭镜像的原因；可以搭返回 None。
+    pnpm：verifyDepsBeforeRun 不是 false 时，pnpm run / pnpm exec 会先跑一次 install，在镜像里它穿过 .pnpm
+    软链接写进来源（实测 11.0.0、11.29.0）。只有确认不会才搭：设置明确为 false，或没设置（pnpm 输出 undefined）
+    且主版本小于 PNPM_AUTO_INSTALL_MAJOR；pnpm 跑不起来就问不到，按会处理。"""
+    if repo.lockfile != "pnpm-lock.yaml":
+        return None
+    val = probe(["pnpm", "config", "get", "verify-deps-before-run"], repo.worktree)
+    if val in ("undefined", ""):
+        major = (probe(["pnpm", "--version"], repo.worktree) or "").split(".")[0]
+        if major.isdigit() and int(major) < PNPM_AUTO_INSTALL_MAJOR:
+            val = "false"
+    if val == "false":
+        return None
+    return "pnpm would run install before scripts (verifyDepsBeforeRun is not false)"
+
+
+def ensure(path: str, install: bool = True, run=subprocess.call, probe=None) -> Tuple[int, str]:
+    probe = probe or _probe
     try:
         repo = resolve(path)
         cur = mode(repo.worktree)
@@ -349,7 +401,8 @@ def ensure(path: str, install: bool = True, run=subprocess.call) -> Tuple[int, s
         if removed:
             remove_mirror(repo.worktree)
         match = repo.main is not None
-        if match and repo.lockfile in MIRRORABLE:
+        blocker = _blocker(repo, probe) if match else None
+        if match and blocker is None:
             try:
                 n = build_mirror(repo)
             except _Partial:
@@ -359,11 +412,14 @@ def ensure(path: str, install: bool = True, run=subprocess.call) -> Tuple[int, s
                 if now in ("mirror", "building"):
                     return EXIT_OK, MSG_BEING_BUILT
                 raise
-            return EXIT_OK, _PREFIX + "mirrored %d entries from %s" % (n, repo.main)
+            except _Unmirrorable as e:  # build_mirror 已经把试搭的镜像拆掉了
+                blocker = str(e)
+            else:
+                return EXIT_OK, _PREFIX + "mirrored %d entries from %s" % (n, repo.main)
         if not install:
             return EXIT_NEEDS_INSTALL, _PREFIX + ("stale mirror removed; " if removed else "") + \
-                "needs real install: run wt-deps ensure"
-        reason = "no installed checkout with the same lockfile" if not match else "layout not mirrorable"
+                "needs real install%s: run wt-deps ensure" % (" (%s)" % blocker if blocker else "")
+        reason = blocker or "no installed checkout with the same lockfile"
         _out(sys.stderr, _PREFIX + "%s: running %s in %s" % (reason, " ".join(INSTALL_CMDS[repo.lockfile]),
                                                               repo.worktree))
         err = _install(repo.worktree, repo.lockfile, run)

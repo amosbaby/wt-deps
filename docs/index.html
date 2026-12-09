@@ -88,7 +88,7 @@
       <div class="note">镜像对比真实安装</div>
     </div>
   </div>
-  <p class="fine">数字来自 macOS 上一个约 1,100 个包的 bun monorepo。</p>
+  <p class="fine">数字来自 macOS 上一个约 1,100 个包的 bun monorepo。npm 和 pnpm 另在一个带两个工作区包的小仓库上实测过，pnpm 还在两个真实仓库上测过：一个单包的（约 1600 个顶层依赖），一个带 12 个工作区包的。</p>
 
   <h2>解决什么问题</h2>
   <p>用 AI 编码工具并行开发时，通常每条线一个 worktree，每个 worktree 各装一份依赖。每份都占盘，每次安装都写入几万个小文件，装了安全软件的电脑会被实时扫描拖慢。多数 worktree 只是改代码、跑类型检查，用不着自己的一份。</p>
@@ -100,13 +100,13 @@
   <p>worktree 的 <code>node_modules</code> 是一个真实目录，里面的每一项是指向来源对应项的软链接。只在最上面一层建链接，不复制包的内容，所以叫浅镜像。</p>
   <figure>
     <div class="fig"><img src="mirror.svg" alt="worktree B 的 node_modules：.bun 软链到来源 A 的 .bun；相对软链接原样照抄；@scope 目录下探一层；工作区包的链接指向 worktree B 自己的源码；缓存不镜像；另有一个标记文件。"></div>
-    <figcaption>图里是 bun 的 isolated 布局。yarn 1 的 hoisted 布局里，顶层的每个包是真实目录，各自软链到来源的绝对路径。</figcaption>
+    <figcaption>图里是 bun 的 isolated 布局；pnpm 的默认布局相同，只是放包实体的目录叫 <code>.pnpm</code>。yarn 1 和 npm 的 hoisted 布局里，顶层的每个包是真实目录，各自软链到来源的绝对路径。</figcaption>
   </figure>
 
   <h2>依赖从哪来</h2>
   <p>新 worktree 里运行 <code>wt-deps ensure</code>。来源必须和本 worktree 的锁文件逐字节相同，并且是真实安装。</p>
   <figure>
-    <div class="fig"><img src="flow.svg" alt="锁文件不能镜像时做真实安装。能镜像时按顺序找来源：已有镜像记下的来源、主工作区、带安装戳的其他 worktree；找到就搭浅镜像，找不到就真实安装并写安装戳。"></div>
+    <div class="fig"><img src="flow.svg" alt="不能镜像时（pnpm 会在跑脚本前自动安装，或照抄的链接会悬空）做真实安装。能镜像时按顺序找来源：已有镜像记下的来源、主工作区、带安装戳的其他 worktree；找到就搭浅镜像，找不到就真实安装并写安装戳。"></div>
   </figure>
   <p>安装戳只在 <code>wt-deps</code> 自己的真实安装成功后写下。所以要依赖时运行 <code>wt-deps ensure</code>，不要直接运行包管理器：这样装好的 worktree 才能给后面的 worktree 当来源。</p>
 
@@ -149,14 +149,14 @@
       <ul>
         <li>在镜像里写 <code>node_modules</code>，会写进来源</li>
         <li>来源 worktree 被删，镜像会悬空；运行 <code>wt-deps ensure</code> 修复</li>
-        <li>pnpm、npm 的仓库不镜像，直接真实安装</li>
+        <li>pnpm 11 及以上要先设 <code>verifyDepsBeforeRun: false</code> 才搭镜像，否则 <code>pnpm run</code> 前的自动安装会写进来源</li>
         <li>只在 macOS 上测过</li>
       </ul>
     </div>
   </div>
 
   <h2>和包管理器自带功能的关系</h2>
-  <p>bun 的 <a href="https://bun.com/docs/pm/global-store">global store</a> 和 pnpm 的 <a href="https://pnpm.io/settings/node-modules"><code>virtualStoreType: global</code></a> 解决的是同一个问题，而且按包共用。你的包管理器版本支持时，先试它们。<code>wt-deps</code> 适合没有对应功能的情况（比如 yarn 1），或者官方功能在你的仓库上不可用的时候。</p>
+  <p>bun 的 <a href="https://bun.com/docs/pm/global-store">global store</a> 和 pnpm 的 <a href="https://pnpm.io/settings/node-modules"><code>virtualStoreType: global</code></a> 解决的是同一个问题，而且按包共用。你的包管理器版本支持时，先试它们。<code>wt-deps</code> 适合没有对应功能的情况（比如 yarn 1、npm），或者官方功能在你的仓库上不可用的时候。</p>
 
   <footer>完整说明见仓库根目录的 README.md。</footer>
 </main>

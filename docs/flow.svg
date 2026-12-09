@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 508" role="img" aria-labelledby="t d">
   <title id="t">wt-deps ensure 怎么决定搭镜像还是真实安装</title>
-  <desc id="d">锁文件不能镜像时做真实安装。能镜像时按顺序找来源：已有镜像记下的来源、主工作区、带安装戳的其他 worktree；找到就搭浅镜像，找不到就真实安装并写安装戳。</desc>
+  <desc id="d">不能镜像时（pnpm 会在跑脚本前自动安装，或照抄的链接会悬空）做真实安装。能镜像时按顺序找来源：已有镜像记下的来源、主工作区、带安装戳的其他 worktree；找到就搭浅镜像，找不到就真实安装并写安装戳。</desc>
   <style>
     text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
     .m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
@@ -36,12 +36,13 @@
   <line class="fl" x1="480" y1="64" x2="480" y2="94" marker-end="url(#a)"/>
 
   <rect class="node" x="300" y="96" width="360" height="58" rx="10"/>
-  <text class="t b" x="480" y="121" text-anchor="middle">锁文件能镜像吗？</text>
-  <text class="s m" x="480" y="141" text-anchor="middle">bun.lock · bun.lockb · yarn.lock</text>
+  <text class="t b" x="480" y="121" text-anchor="middle">这个仓库能镜像吗？</text>
+  <text class="s" x="480" y="141" text-anchor="middle">bun、yarn 1、npm、pnpm 的默认布局都能</text>
   <line class="fl" x1="480" y1="154" x2="480" y2="192" marker-end="url(#a)"/>
   <text class="s" x="492" y="178">能</text>
   <path class="fl" d="M660 125H850V346" marker-end="url(#a)"/>
-  <text class="s" x="672" y="116">不能（pnpm、npm）</text>
+  <text class="s" x="672" y="100">不能：pnpm 会在跑脚本前自动安装，</text>
+  <text class="s" x="672" y="116">或照抄的链接会悬空</text>
 
   <rect class="node" x="270" y="194" width="420" height="112" rx="10"/>
   <text class="t b" x="480" y="221" text-anchor="middle">同仓库里有锁文件相同、已装好依赖的检出吗？</text>

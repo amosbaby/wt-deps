@@ -23,14 +23,16 @@ worktree 的 `node_modules` 是一个真实目录，里面的每一项是指向�
 - 相对软链接原样照抄，工作区包的链接因此仍指向 worktree 自己的源码。
 - `@scope` 目录建成真实目录，再下探一层。
 - 其余目录和文件软链到来源的绝对路径。
-- 点开头的项只镜像 `.bin` 和 `.bun`；`.cache`、`.vite` 这类缓存留给各 worktree 自己生成。
+- 点开头的项只镜像 `.bin`、`.bun`、`.pnpm`；`.cache`、`.vite` 这类缓存留给各 worktree 自己生成，包管理器自己的状态文件（`.modules.yaml`、`.package-lock.json` 等）也不进镜像。
 - 根 `node_modules` 里写一个标记 `.wt-deps-mirror`，记下来源和锁文件哈希。
 
 ![worktree B 的 node_modules：.bun 软链到来源 A 的 .bun；相对软链接原样照抄；@scope 目录下探一层；工作区包的链接指向 worktree B 自己的源码；缓存不镜像；另有一个标记文件](docs/mirror.svg)
 
-图里是 bun 的 isolated 布局。yarn 1 的 hoisted 布局里，顶层的每个包是真实目录，各自软链到来源的绝对路径。
+图里是 bun 的 isolated 布局；pnpm 的默认布局相同，只是放包实体的目录叫 `.pnpm`。yarn 1 和 npm 的 hoisted 布局里，顶层的每个包是真实目录，各自软链到来源的绝对路径。
 
 实测（macOS，一个约 1,100 个包的 bun monorepo）：真实安装约 8.2 万个文件条目，镜像只有 128 个条目；搭一个镜像约 1 秒（三次实测 0.7、0.8、1.6 秒）；镜像与真实安装的类型检查输出逐行相同。
+
+npm 和 pnpm 是在一个带两个工作区包的小仓库上实测的（npm 11.19.1、pnpm 10.34.7、pnpm 11.29.0）：镜像与真实安装的类型检查输出相同，工作区包解析到 worktree 自己的源码，搭镜像、拆镜像前后来源没有任何变化。pnpm 另在一个真实的单包仓库上测过（pnpm 9.12.2，约 1600 个顶层依赖，`node_modules` 3.0 GB）：镜像 2139 个条目，3.2 秒搭完，类型检查输出与来源逐行相同，来源没有任何变化。还在一个真实的工作区仓库上测过（pnpm 10.33.0，12 个工作区包）：镜像 89 个条目，0.7 秒搭完，12 个包的类型检查全部通过，逐包解析到的文件清单（共 4029 个）与来源相同，工作区包都解析到 worktree 自己的源码。没测过的：大型的 npm 仓库；在另一个真实的 pnpm 工作区仓库上，还对比了同一个 worktree 里镜像与真实安装的类型检查结果，7 个目录全部相同。
 
 ## 支持范围
 
@@ -38,7 +40,13 @@ worktree 的 `node_modules` 是一个真实目录，里面的每一项是指向�
 | --- | --- |
 | `bun.lock` / `bun.lockb`（isolated 布局） | 镜像 |
 | `yarn.lock`（yarn 1，hoisted 布局） | 镜像 |
-| `pnpm-lock.yaml` / `package-lock.json` | 不镜像，直接做 frozen-lockfile 真实安装 |
+| `package-lock.json`（npm，默认的 hoisted 布局） | 镜像 |
+| `pnpm-lock.yaml`（pnpm，默认的 isolated 布局） | 镜像；pnpm 11 及以上要先设 `verifyDepsBeforeRun: false`，见下 |
+
+两种情况不搭镜像，改做 frozen-lockfile 真实安装（`ensure` 会说明原因）：
+
+- **pnpm 会在跑脚本前自动安装。** pnpm 的 [`verifyDepsBeforeRun`](https://pnpm.io/settings/build#verifydepsbeforerun) 不是 `false` 时，`pnpm run` 和 `pnpm exec` 之前会先跑一次 `pnpm install`；在镜像里，这次安装会穿过 `.pnpm` 软链接写进来源。这个设置在 pnpm 11 起默认是 `install`（实测 10.34.9 不会自动安装，11.0.0 和 11.29.0 会）。所以搭镜像前 `ensure` 会问 pnpm：`pnpm config get verify-deps-before-run` 是 `false`，或者没设置且 `pnpm --version` 低于 11，才搭；pnpm 跑不起来时问不到，也不搭。要在 pnpm 11 及以上用镜像，在 `pnpm-workspace.yaml` 里写 `verifyDepsBeforeRun: false`。
+- **照抄的链接会悬空。** 镜像搭完后会检查：有链接在来源里能解析、在 worktree 里却悬空，就拆掉镜像。实测会这样的布局：pnpm 的全局虚拟仓库（新版叫 [`virtualStoreType: global`](https://pnpm.io/settings/node-modules#virtualstoretype)，实测用的是 pnpm 10.34.7 的 `enableGlobalVirtualStore: true`，worktree 比来源深两层目录；两者在同一层时没测）、`virtualStoreDir` 设在 `node_modules` 之外、npm 的 [`install-strategy=linked`](https://docs.npmjs.com/cli/v11/commands/npm-install#install-strategy)。pnpm 的 `nodeLinker: hoisted` 实测可以镜像。
 
 环境：macOS、git、Python 3.9 及以上（测试在 3.9.6 和 3.15.2 上通过）。只在 macOS 上测过。
 
@@ -58,7 +66,7 @@ wt-deps {ensure|detach|status} [--no-install] [path]
 
 ### 镜像来源怎么选
 
-![wt-deps ensure 的决定过程：锁文件不能镜像时做真实安装；能镜像时按顺序找来源，找到就搭浅镜像，找不到就真实安装并写安装戳](docs/flow.svg)
+![wt-deps ensure 的决定过程：不能镜像时（pnpm 会在跑脚本前自动安装，或照抄的链接会悬空）做真实安装；能镜像时按顺序找来源，找到就搭浅镜像，找不到就真实安装并写安装戳](docs/flow.svg)
 
 来源必须与本 worktree 的锁文件逐字节相同，并且根 `node_modules` 是真实安装。按下面的顺序找，找到第一个就用：
 
@@ -99,7 +107,7 @@ wt-deps {ensure|detach|status} [--no-install] [path]
 ```
 
 - **SessionStart**：会话在 worktree 里启动时说明依赖现状（是镜像、镜像已过期、需要真实安装）。带 `--auto-mirror` 时，没有 `node_modules` 的 worktree 会自动搭镜像；钩子从不运行包管理器。只有在新 worktree 里没有别的工具并行安装依赖时才打开 `--auto-mirror`，否则那次安装会穿过软链接写进来源。
-- **PreToolUse（Bash）**：在镜像 worktree 里拦下 `bun|yarn|npm|pnpm` 的安装类命令，提示先 `wt-deps detach`。确需放行时在命令里带上 `WT_DEPS_OK=1`。
+- **PreToolUse（Bash）**：在镜像 worktree 里拦下 `bun|yarn|npm|pnpm` 的安装类命令（install、add、remove、update、ci、link、dedupe，以及 npm 和 pnpm 的 prune、rebuild、`npm audit fix`、`pnpm fetch` 等），提示先 `wt-deps detach`。确需放行时在命令里带上 `WT_DEPS_OK=1`。
 
 两个钩子都是出错即放行：钩子自己出问题时不会挡住命令或会话。
 
@@ -111,6 +119,8 @@ wt-deps {ensure|detach|status} [--no-install] [path]
 - 直接运行包管理器装的 worktree 没有安装戳，不会被当成来源。
 - 来源 worktree 被删除后，依赖它的镜像会悬空，表现为大量模块找不到；运行 `wt-deps ensure` 会换一个来源或做真实安装。
 - 在镜像里跑会往 `node_modules` 里写的构建，会写进来源。
+- 在镜像里绕过拦截直接改依赖，会改到来源。实测：pnpm 的 `remove` 会删掉来源 `.pnpm` 里的包，`add`、`install`、`prune`、`rebuild`、`fetch` 也都会写进来源；npm 的 `install`、`uninstall`、`prune` 会改写来源的 `.bin`，并把 worktree 变成一半真实安装、一半镜像。`npm ci` 没有这个问题，它先删掉整个 `node_modules`。
+- pnpm 会不会自动安装只在搭镜像时检查一次。镜像搭好之后才把 pnpm 升到 11、或改了 `verifyDepsBeforeRun`，不会被发现；这时先 `wt-deps detach`。
 - 主工作区当来源时不查安装戳：主工作区换了锁文件却没重装依赖时，镜像会跟着不一致。
 - 多个 worktree 同时运行 `ensure` 时没有加锁，可能各做一次真实安装。
 
@@ -121,7 +131,7 @@ bun 和 pnpm 各有一个全局存储功能，解决的是同一个问题，而�
 - bun：[global store](https://bun.com/docs/pm/global-store)，默认关闭。
 - pnpm：[`virtualStoreType: global`](https://pnpm.io/settings/node-modules)，默认关闭。
 
-你的包管理器版本支持时，先试它们。`wt-deps` 适合没有对应功能的情况（比如 yarn 1），或者官方功能在你的仓库上不可用的时候。
+你的包管理器版本支持时，先试它们。`wt-deps` 适合没有对应功能的情况（比如 yarn 1、npm），或者官方功能在你的仓库上不可用的时候。
 
 ## 测试
 
@@ -129,4 +139,4 @@ bun 和 pnpm 各有一个全局存储功能，解决的是同一个问题，而�
 python3 -m unittest test_wt_deps test_wt_deps_hooks
 ```
 
-共 75 个测试，都在临时目录里用假仓库运行，不联网、不运行真实的包管理器。
+共 87 个测试，都在临时目录里用假仓库运行，不联网、不做真实安装。

@@ -79,6 +79,11 @@ def make_repo(layout):
         tracked = ["package.json", "bun.lock", "apps/web/package.json", "packages/sdk/package.json"]
     elif layout == "yarn":
         tracked = ["package.json", "yarn.lock", "packages/ui/package.json"]
+    elif layout == "pnpm":
+        tracked = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "packages/a/package.json",
+                   "packages/b/package.json"]
+    elif layout == "npm":
+        tracked = ["package.json", "package-lock.json", "packages/ui/package.json"]
     else:
         raise ValueError(layout)
     for rel in tracked:
@@ -99,24 +104,37 @@ def make_repo(layout):
         _touch(main, "apps/web/node_modules/.tmp/app.tsbuildinfo")
         _touch(main, ".claude/worktrees/x/package.json", "{}\n")
         _touch(main, ".claude/worktrees/x/node_modules/y/index.js")
+    elif layout == "pnpm":  # 与 pnpm 10、11 默认（isolated）布局实测一致：包的实体都在 .pnpm 里，其余是相对软链接
+        _touch(main, "node_modules/.pnpm/react@18/node_modules/react/index.js")
+        _touch(main, "node_modules/.pnpm/@types+node@22/node_modules/@types/node/index.d.ts")
+        _touch(main, "node_modules/.pnpm/lock.yaml")
+        _link(main, "node_modules/react", ".pnpm/react@18/node_modules/react")
+        _link(main, "node_modules/@types/node", "../.pnpm/@types+node@22/node_modules/@types/node")
+        _touch(main, "node_modules/.bin/tsc")
+        _touch(main, "node_modules/.modules.yaml")
+        _touch(main, "node_modules/.pnpm-workspace-state-v1.json")
+        _link(main, "packages/a/node_modules/react", "../../../node_modules/.pnpm/react@18/node_modules/react")
+        _link(main, "packages/a/node_modules/@lab/b", "../../../b")
     else:
         _touch(main, "node_modules/lodash/index.js")
         _touch(main, "node_modules/@babel/core/index.js")
         _link(main, "node_modules/@acme/ui", "../../packages/ui")
         _touch(main, "node_modules/.bin/tsc")
         _touch(main, "node_modules/.cache/x")
-        _touch(main, "node_modules/.yarn-integrity")
+        _touch(main, "node_modules/.package-lock.json" if layout == "npm" else "node_modules/.yarn-integrity")
 
     _git(main, "worktree", "add", "-q", "--detach", wt, "HEAD")
     return os.path.realpath(main), os.path.realpath(wt)
 
 
-def make_npm_worktree():
-    """主仓库换成 package-lock.json（布局不可镜像）后新建的附属 worktree，返回 (main, wt)。"""
+def make_escaping_worktree():
+    """yarn 布局，但根 node_modules 里有一条指向检出之外的相对链接（pnpm 全局虚拟仓库就是这样）；worktree 建在
+    更深一层，照抄的链接在那里会悬空——这种布局不能镜像。返回 (main, wt)。"""
     main, _ = make_repo("yarn")
-    _git(main, "mv", "yarn.lock", "package-lock.json")
-    _git(main, "commit", "-q", "-m", "switch to npm")
-    wt = os.path.join(os.path.dirname(main), "wt-npm")
+    _touch(os.path.dirname(main), "store/ext/index.js")
+    _link(main, "node_modules/ext", "../../store/ext")
+    wt = os.path.join(os.path.dirname(main), "deep", "wt2")
+    os.makedirs(os.path.dirname(wt))
     _git(main, "worktree", "add", "-q", "--detach", wt, "HEAD")
     return main, os.path.realpath(wt)
 
@@ -195,6 +213,19 @@ class FakeRun:
         if self.stderr is not None:          # 记下被调用那一刻 stderr 上已有的内容
             self.stderr_at_call.append(self.stderr.text())
         return self.rc
+
+
+class FakeProbe:
+    """假的 pnpm 查询：verify 是 `pnpm config get verify-deps-before-run` 的输出，version 是 `pnpm --version` 的。"""
+    def __init__(self, verify, version=None):
+        self.answers, self.calls = {"verify-deps-before-run": verify, "--version": version}, []
+    def __call__(self, cmd, cwd):
+        self.calls.append((cmd, cwd))
+        return self.answers[cmd[-1]]
+
+
+def _no_probe(cmd, cwd):
+    raise AssertionError("probe must not be called: %r" % (cmd,))
 
 
 def run_cli(args, cwd):
@@ -510,12 +541,129 @@ class FallbackAndStaleTests(unittest.TestCase):              # F8 / F9 / F10
         self.assertEqual(w.mode(wt), "none")                              # FakeRun 不建 node_modules：镜像确实被拆了
 
     def test_layout_not_mirrorable_installs_with_reason(self):
-        main, wt = make_npm_worktree()
+        main, wt = make_escaping_worktree(); before = _snapshot(main)
+        why = "layout not mirrorable (node_modules/ext would dangle)"
+        self.assertEqual(w.ensure(wt, install=False), (3, "wt-deps: needs real install (%s): run wt-deps ensure" % why))
+        self.assertEqual(w.mode(wt), "none")                               # 试搭的镜像已经拆掉，什么都没留下
         with captured_stderr() as err:
             run = FakeRun(stderr=err)
-            self.assertEqual(w.ensure(wt, run=run), (0, "wt-deps: layout not mirrorable: real install done"))
-        self.assertEqual(run.calls, [(["npm", "ci"], wt)])
-        self.assertEqual(run.stderr_at_call, ["wt-deps: layout not mirrorable: running npm ci in %s\n" % wt])
+            self.assertEqual(w.ensure(wt, run=run), (0, "wt-deps: %s: real install done" % why))
+        self.assertEqual(run.calls, [(["yarn", "install", "--frozen-lockfile"], wt)])
+        self.assertEqual(run.stderr_at_call, ["wt-deps: %s: running yarn install --frozen-lockfile in %s\n" % (why, wt)])
+        self.assertEqual(_snapshot(main), before)
+
+    def test_link_already_broken_in_the_source_does_not_block_mirroring(self):
+        main, wt = make_repo("yarn"); _link(main, "node_modules/broken", "../nowhere")
+        self.assertEqual(w.ensure(wt, install=False)[0], 0)
+        self.assertEqual(w.mode(wt), "mirror")
+        self.assertEqual(os.readlink(os.path.join(wt, "node_modules/broken")), "../nowhere")
+
+
+class NpmPnpmTests(unittest.TestCase):
+    """npm（hoisted）和 pnpm（isolated，虚拟仓库在 node_modules/.pnpm）的默认布局可以镜像。"""
+    PNPM_AUTO = "pnpm would run install before scripts (verifyDepsBeforeRun is not false)"
+
+    def test_npm_layout_mirror(self):
+        main, wt = make_repo("npm"); before = _snapshot(main)
+        self.assertEqual(w.ensure(wt, install=False, probe=_no_probe), (0, "wt-deps: mirrored 6 entries from %s" % main))
+        rp = os.path.realpath
+        self.assertEqual(os.readlink(os.path.join(wt, "node_modules/lodash")), os.path.join(main, "node_modules/lodash"))
+        self.assertEqual(rp(os.path.join(wt, "node_modules/@babel/core")), rp(os.path.join(main, "node_modules/@babel/core")))
+        self.assertEqual(rp(os.path.join(wt, "node_modules/@acme/ui")), rp(os.path.join(wt, "packages/ui")))
+        self.assertTrue(os.path.islink(os.path.join(wt, "node_modules/.bin")))
+        for gone in ("node_modules/.package-lock.json", "node_modules/.cache"):
+            self.assertFalse(os.path.lexists(os.path.join(wt, gone)))
+        self.assertEqual(w.status(wt), "mode=mirror source=%s lockfile=package-lock.json fresh=yes" % main)
+        self.assertEqual(_snapshot(main), before)
+
+    def test_pnpm_layout_mirror(self):
+        main, wt = make_repo("pnpm"); before = _snapshot(main)
+        code, msg = w.ensure(wt, install=False, probe=FakeProbe("false"))
+        self.assertEqual((code, msg), (0, "wt-deps: mirrored 8 entries from %s" % main))   # 根 5 条 + packages/a 3 条
+        rp = os.path.realpath
+        self.assertEqual(os.readlink(os.path.join(wt, "node_modules/.pnpm")), os.path.join(main, "node_modules/.pnpm"))
+        self.assertEqual(os.readlink(os.path.join(wt, "node_modules/react")), ".pnpm/react@18/node_modules/react")
+        self.assertEqual(rp(os.path.join(wt, "node_modules/react")),
+                         rp(os.path.join(main, "node_modules/.pnpm/react@18/node_modules/react")))
+        self.assertEqual(rp(os.path.join(wt, "node_modules/@types/node")),
+                         rp(os.path.join(main, "node_modules/.pnpm/@types+node@22/node_modules/@types/node")))
+        self.assertEqual(rp(os.path.join(wt, "packages/a/node_modules/react")),
+                         rp(os.path.join(main, "node_modules/.pnpm/react@18/node_modules/react")))
+        self.assertEqual(rp(os.path.join(wt, "packages/a/node_modules/@lab/b")), rp(os.path.join(wt, "packages/b")))
+        for gone in ("node_modules/.modules.yaml", "node_modules/.pnpm-workspace-state-v1.json"):
+            self.assertFalse(os.path.lexists(os.path.join(wt, gone)))      # pnpm 自己的状态文件不进镜像
+        m = w.read_marker(wt)
+        self.assertEqual((m["lockfile"], m["dirs"]), ("pnpm-lock.yaml", ["node_modules", "packages/a/node_modules"]))
+        self.assertEqual(_snapshot(main), before)
+
+    def test_pnpm_mirrors_only_when_scripts_will_not_trigger_an_install(self):
+        # pnpm 11 起 pnpm run / pnpm exec 默认先跑一次 install，在镜像里会穿过 .pnpm 软链接写进来源
+        for probe, ok in ((FakeProbe("false"), True), (FakeProbe("false", "11.29.0"), True),
+                          (FakeProbe("undefined", "10.34.7"), True), (FakeProbe("", "9.15.9"), True),
+                          (FakeProbe("undefined", "11.0.0"), False), (FakeProbe("undefined", "12.28.0"), False),
+                          (FakeProbe("install", "10.34.7"), False), (FakeProbe("warn"), False),
+                          (FakeProbe("undefined", None), False), (FakeProbe("undefined", "garbage"), False),
+                          (FakeProbe(None), False)):                       # None：pnpm 跑不起来，问不到就不搭
+            main, wt = make_repo("pnpm")
+            code, msg = w.ensure(wt, install=False, probe=probe)
+            if ok:
+                self.assertEqual((code, w.mode(wt)), (0, "mirror"), probe.answers)
+            else:
+                self.assertEqual((code, msg, w.mode(wt)),
+                                 (3, "wt-deps: needs real install (%s): run wt-deps ensure" % self.PNPM_AUTO, "none"),
+                                 probe.answers)
+            self.assertEqual(probe.calls[0], (["pnpm", "config", "get", "verify-deps-before-run"], wt))
+            for cmd, cwd in probe.calls[1:]:
+                self.assertEqual((cmd, cwd), (["pnpm", "--version"], wt))
+
+    def test_pnpm_blocked_by_auto_install_does_a_real_install_with_reason(self):
+        main, wt = make_repo("pnpm")
+        with captured_stderr() as err:
+            run = FakeRun(stderr=err)
+            self.assertEqual(w.ensure(wt, run=run, probe=FakeProbe("undefined", "11.29.0")),
+                             (0, "wt-deps: %s: real install done" % self.PNPM_AUTO))
+        self.assertEqual(run.calls, [(["pnpm", "install", "--frozen-lockfile"], wt)])
+        self.assertEqual(run.stderr_at_call, ["wt-deps: %s: running pnpm install --frozen-lockfile in %s\n"
+                                              % (self.PNPM_AUTO, wt)])
+
+    def test_pnpm_is_not_asked_when_there_is_no_source_or_the_lockfile_is_not_pnpm(self):
+        main, wt = make_repo("pnpm"); shutil.rmtree(os.path.join(main, "node_modules"))
+        self.assertEqual(w.ensure(wt, install=False, probe=_no_probe),
+                         (3, "wt-deps: needs real install: run wt-deps ensure"))
+        for layout in ("bun", "yarn", "npm"):
+            main, wt = make_repo(layout)
+            self.assertEqual(w.ensure(wt, install=False, probe=_no_probe)[0], 0, layout)
+
+    def test_pnpm_virtual_store_outside_node_modules_is_not_mirrorable(self):
+        # virtualStoreDir 设到别处时，顶层链接指向 worktree 里没有的目录
+        main, wt = make_repo("pnpm")
+        os.rename(os.path.join(main, "node_modules/.pnpm"), os.path.join(main, ".vstore"))
+        for rel, target in (("node_modules/react", "../.vstore/react@18/node_modules/react"),
+                            ("packages/a/node_modules/react", "../../../.vstore/react@18/node_modules/react"),
+                            ("node_modules/@types/node", "../../.vstore/@types+node@22/node_modules/@types/node")):
+            os.unlink(os.path.join(main, rel)); _link(main, rel, target)
+        code, msg = w.ensure(wt, install=False, probe=FakeProbe("false"))
+        self.assertEqual(code, 3); self.assertIn("layout not mirrorable (", msg); self.assertIn(" would dangle)", msg)
+        self.assertEqual(w.mode(wt), "none")
+        self.assertFalse(os.path.lexists(os.path.join(wt, "packages/a/node_modules")))
+
+    def test_sibling_installed_by_ensure_is_a_source_for_npm_and_pnpm(self):
+        for layout, lock in (("npm", "package-lock.json"), ("pnpm", "pnpm-lock.yaml")):
+            main, wt = make_repo(layout)
+            _append(os.path.join(main, lock), "x")                          # 主检出的锁文件不同
+            sib = _add_wt(main, "sib")
+            _touch(sib, "node_modules/lodash/index.js")
+            _touch(sib, "node_modules/.wt-deps-installed", json.dumps({"lockfile": lock, "sha256": _sha(os.path.join(sib, lock))}))
+            self.assertEqual(w.ensure(wt, install=False, probe=FakeProbe("false")),
+                             (0, "wt-deps: mirrored 1 entries from %s" % sib), layout)
+
+    def test_probe_returns_trimmed_output_or_none(self):
+        cwd = tempfile.mkdtemp()
+        self.assertEqual(w._probe([sys.executable, "-c", "print('  false ')"], cwd), "false")
+        self.assertIsNone(w._probe([sys.executable, "-c", "import sys; print('x'); sys.exit(2)"], cwd))
+        self.assertIsNone(w._probe(["wt-deps-no-such-command"], cwd))
+        with mock.patch.object(w, "PROBE_TIMEOUT_S", 0.2):
+            self.assertIsNone(w._probe([sys.executable, "-c", "import time; time.sleep(5)"], cwd))
 
 
 class CliTests(unittest.TestCase):                           # F3 / F7 / F10

@@ -39,8 +39,16 @@ def _wt():
 MANAGERS = ("bun", "yarn", "npm", "pnpm")
 INSTALL_SUBS = frozenset(("install", "i", "add", "remove", "rm", "uninstall", "un", "upgrade", "up", "update",
                           "ci", "link", "dedupe"))
+# 各包管理器自己的安装类子命令和别名（依据 npm、pnpm 的官方命令文档）。分开列：同一个词在别的包管理器里只是脚本名
+EXTRA_SUBS = {
+    "npm": frozenset(("prune", "rebuild", "rb", "ln", "unlink", "r", "u", "ddp", "install-test", "it",
+                      "install-ci-test", "cit", "clean-install", "ic", "install-clean")),
+    "pnpm": frozenset(("prune", "rebuild", "rb", "ln", "unlink", "dislink", "install-test", "it", "fetch",
+                       "patch-commit", "clean-install", "ic", "install-clean")),
+}
 VALUE_OPTS = frozenset(("--cwd", "-C", "--prefix", "--filter", "-F", "--dir"))
-DIR_OPTS = ("--cwd", "-C", "--prefix")
+MGR_VALUE_OPTS = {"npm": frozenset(("-w", "--workspace"))}  # npm 的 -w 带值（工作区名）；pnpm 的 -w 是开关
+DIR_OPTS = ("--cwd", "-C", "--prefix", "--dir")
 GLOBAL_OPTS = frozenset(("-g", "--global"))
 INFO_OPTS = frozenset(("--version", "-v", "--help", "-h"))
 WRAPPERS = frozenset(("env", "command", "sudo", "time", "nohup", "exec"))
@@ -125,13 +133,13 @@ def _tokens(segment: str) -> List[str]:
     return toks[i:]
 
 
-def _words(rest: List[str]):
+def _words(rest: List[str], value_opts=VALUE_OPTS):
     """rest 里的非选项词，跳过带值选项的值。"""
     i = 0
     while i < len(rest):
         t = rest[i]
         if t.startswith("-"):
-            i += 1 if ("=" in t or t not in VALUE_OPTS) else 2
+            i += 1 if ("=" in t or t not in value_opts) else 2
             continue
         yield t
         i += 1
@@ -143,13 +151,15 @@ def _is_install(toks: List[str]) -> bool:
     mgr = os.path.basename(toks[0])
     if any(t in GLOBAL_OPTS for t in toks[1:]):  # 全局安装不写 worktree 的 node_modules
         return False
-    words = list(_words(toks[1:]))
+    words = list(_words(toks[1:], VALUE_OPTS | MGR_VALUE_OPTS.get(mgr, frozenset())))
     if mgr == "yarn" and words and words[0] == "workspace":
         words = words[2:]  # 跳过 "workspace <名字>"
     if not words:
         # 裸 yarn 等于 yarn install；yarn --version / -v / --help / -h 不是
         return mgr == "yarn" and not any(t in INFO_OPTS for t in toks[1:])
-    return words[0] in INSTALL_SUBS
+    if mgr == "npm" and words[:2] == ["audit", "fix"]:  # npm audit fix 底下跑的是一次完整的 npm install
+        return True
+    return words[0] in INSTALL_SUBS or words[0] in EXTRA_SUBS.get(mgr, ())
 
 
 def _has_install(segments_tokens: List[List[str]]) -> bool:
