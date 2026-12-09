@@ -1,6 +1,6 @@
 # wt-deps
 
-让同一仓库的多个 git worktree 用软链接共用一份已装好的 `node_modules`：新 worktree 约一秒就有依赖，几乎不占盘，也不产生大量小文件。
+让同一仓库的多个 git worktree 用软链接共用一份已装好的 `node_modules`：新 worktree 几秒内就有依赖，几乎不占盘，也不产生大量小文件。
 
 ![左：三个 worktree 各装一份约 8.2 万个条目的 node_modules。右：worktree A 真实安装，B 和 C 的 node_modules 各只有 128 个条目，用软链接指向 A](docs/overview.svg)
 
