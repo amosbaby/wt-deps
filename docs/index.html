@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>wt-deps：多个 worktree 共用一份 node_modules</title>
+<style>
+  :root {
+    --surface: #ffffff; --panel: #f7f8fa; --line: #e7e7e7;
+    --text: #191919; --text-2: #666666; --accent: #257de0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --surface: #191919; --panel: #222222; --line: #303030;
+      --text: #efefef; --text-2: #9c9c9c; --accent: #338ced;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--surface); color: var(--text);
+    font: 16px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  }
+  main { max-width: 960px; margin: 0 auto; padding: 48px 20px 72px; }
+  h1 { font-size: 40px; line-height: 1.2; margin: 0 0 12px; letter-spacing: -0.01em; }
+  h2 { font-size: 22px; line-height: 1.35; margin: 56px 0 8px; }
+  p { margin: 8px 0; }
+  .lead { font-size: 18px; color: var(--text-2); max-width: 44em; }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
+  code { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+  a { color: var(--accent); }
+
+  .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 28px 0 8px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+  .tile .label { font-size: 13px; color: var(--text-2); }
+  .tile .value { font-size: 30px; font-weight: 650; line-height: 1.25; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+  .tile .note { font-size: 13px; color: var(--text-2); }
+
+  .fine { font-size: 13px; color: var(--text-2); }
+  figure { margin: 16px 0 0; }
+  .fig { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; }
+  .fig img { display: block; width: 100%; height: auto; }
+  figcaption { font-size: 13px; color: var(--text-2); margin-top: 8px; }
+
+  ul { margin: 8px 0; padding-left: 1.3em; }
+  li { margin: 4px 0; }
+
+  .table-wrap { overflow-x: auto; margin-top: 12px; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  th { font-size: 13px; font-weight: 600; color: var(--text-2); }
+  td:first-child { white-space: nowrap; }
+
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+  .card h3 { font-size: 15px; margin: 0 0 6px; }
+  .card p, .card li { font-size: 15px; }
+
+  footer { margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--text-2); }
+
+  @media (max-width: 720px) {
+    main { padding: 28px 16px 56px; }
+    h1 { font-size: 30px; }
+    .tiles, .two { grid-template-columns: 1fr; }
+    .fig img { width: 760px; }  /* 窄屏上保持原大小，左右滑动看，字才看得清 */
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>wt-deps</h1>
+  <p class="lead">让同一仓库的多个 git worktree 用软链接共用一份已装好的 <code>node_modules</code>：新 worktree 约一秒就有依赖，几乎不占盘，也不产生大量小文件。</p>
+
+  <div class="tiles">
+    <div class="tile">
+      <div class="label">每个新 worktree 写入的条目</div>
+      <div class="value">82,135 → 128</div>
+      <div class="note">真实安装对比浅镜像</div>
+    </div>
+    <div class="tile">
+      <div class="label">搭一个镜像</div>
+      <div class="value">约 1 秒</div>
+      <div class="note">三次实测：0.7、0.8、1.6 秒</div>
+    </div>
+    <div class="tile">
+      <div class="label">类型检查输出</div>
+      <div class="value">逐行相同</div>
+      <div class="note">镜像对比真实安装</div>
+    </div>
+  </div>
+  <p class="fine">数字来自 macOS 上一个约 1,100 个包的 bun monorepo。</p>
+
+  <h2>解决什么问题</h2>
+  <p>用 AI 编码工具并行开发时，通常每条线一个 worktree，每个 worktree 各装一份依赖。每份都占盘，每次安装都写入几万个小文件，装了安全软件的电脑会被实时扫描拖慢。多数 worktree 只是改代码、跑类型检查，用不着自己的一份。</p>
+  <figure>
+    <div class="fig"><img src="overview.svg" alt="左：三个 worktree 各有一份约 8.2 万个条目的 node_modules。右：worktree A 真实安装，B 和 C 的 node_modules 各只有 128 个条目，用软链接指向 A。"></div>
+  </figure>
+
+  <h2>浅镜像长什么样</h2>
+  <p>worktree 的 <code>node_modules</code> 是一个真实目录，里面的每一项是指向来源对应项的软链接。只在最上面一层建链接，不复制包的内容，所以叫浅镜像。</p>
+  <figure>
+    <div class="fig"><img src="mirror.svg" alt="worktree B 的 node_modules：.bun 软链到来源 A 的 .bun；相对软链接原样照抄；@scope 目录下探一层；工作区包的链接指向 worktree B 自己的源码；缓存不镜像；另有一个标记文件。"></div>
+    <figcaption>图里是 bun 的 isolated 布局。yarn 1 的 hoisted 布局里，顶层的每个包是真实目录，各自软链到来源的绝对路径。</figcaption>
+  </figure>
+
+  <h2>依赖从哪来</h2>
+  <p>新 worktree 里运行 <code>wt-deps ensure</code>。来源必须和本 worktree 的锁文件逐字节相同，并且是真实安装。</p>
+  <figure>
+    <div class="fig"><img src="flow.svg" alt="锁文件不能镜像时做真实安装。能镜像时按顺序找来源：已有镜像记下的来源、主工作区、带安装戳的其他 worktree；找到就搭浅镜像，找不到就真实安装并写安装戳。"></div>
+  </figure>
+  <p>安装戳只在 <code>wt-deps</code> 自己的真实安装成功后写下。所以要依赖时运行 <code>wt-deps ensure</code>，不要直接运行包管理器：这样装好的 worktree 才能给后面的 worktree 当来源。</p>
+
+  <h2>三个命令</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>命令</th><th>做什么</th></tr></thead>
+      <tbody>
+        <tr><td><code>wt-deps ensure</code></td><td>能镜像就搭镜像，否则做 frozen-lockfile 真实安装。加 <code>--no-install</code> 则不装，以退出码 3 提示需要真实安装。</td></tr>
+        <tr><td><code>wt-deps detach</code></td><td>拆掉镜像（只删软链接和 worktree 自己的目录），然后真实安装。加 <code>--no-install</code> 则只拆不装。</td></tr>
+        <tr><td><code>wt-deps status</code></td><td>输出一行：当前是镜像还是真实安装、来源是谁、镜像是否过期。</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>两个 Claude Code 钩子（可选）</h2>
+  <div class="two">
+    <div class="card">
+      <h3>SessionStart</h3>
+      <p>会话在 worktree 里启动时说明依赖现状。带 <code>--auto-mirror</code> 时，没有 <code>node_modules</code> 的 worktree 会自动搭镜像。钩子从不运行包管理器。</p>
+    </div>
+    <div class="card">
+      <h3>PreToolUse（Bash）</h3>
+      <p>在镜像 worktree 里拦下 <code>bun</code>、<code>yarn</code>、<code>npm</code>、<code>pnpm</code> 的安装类命令，提示先 <code>wt-deps detach</code>。命令里带 <code>WT_DEPS_OK=1</code> 可放行。</p>
+    </div>
+  </div>
+
+  <h2>什么时候不用镜像</h2>
+  <div class="two">
+    <div class="card">
+      <h3>先 <code>wt-deps detach</code> 的情况</h3>
+      <ul>
+        <li>要改依赖：install、add、remove、upgrade</li>
+        <li>要跑 dev server</li>
+        <li>要跑会往 <code>node_modules</code> 里写东西的构建</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>要知道的限制</h3>
+      <ul>
+        <li>在镜像里写 <code>node_modules</code>，会写进来源</li>
+        <li>来源 worktree 被删，镜像会悬空；运行 <code>wt-deps ensure</code> 修复</li>
+        <li>pnpm、npm 的仓库不镜像，直接真实安装</li>
+        <li>只在 macOS 上测过</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>和包管理器自带功能的关系</h2>
+  <p>bun 的 <a href="https://bun.com/docs/pm/global-store">global store</a> 和 pnpm 的 <a href="https://pnpm.io/settings/node-modules"><code>virtualStoreType: global</code></a> 解决的是同一个问题，而且按包共用。你的包管理器版本支持时，先试它们。<code>wt-deps</code> 适合没有对应功能的情况（比如 yarn 1），或者官方功能在你的仓库上不可用的时候。</p>
+
+  <footer>完整说明见仓库根目录的 README.md。</footer>
+</main>
+</body>
+</html>

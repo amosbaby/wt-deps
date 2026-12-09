@@ -1,6 +1,10 @@
 # wt-deps
 
-让同一仓库的多个 git worktree 用软链接共用一份已装好的 `node_modules`：新 worktree 不到一秒就有依赖，几乎不占盘，也不产生大量小文件。
+让同一仓库的多个 git worktree 用软链接共用一份已装好的 `node_modules`：新 worktree 约一秒就有依赖，几乎不占盘，也不产生大量小文件。
+
+![左：三个 worktree 各装一份约 8.2 万个条目的 node_modules。右：worktree A 真实安装，B 和 C 的 node_modules 各只有 128 个条目，用软链接指向 A](docs/overview.svg)
+
+图文版在 [docs/index.html](docs/index.html)，克隆后用浏览器打开。
 
 ## 解决什么问题
 
@@ -22,7 +26,11 @@ worktree 的 `node_modules` 是一个真实目录，里面的每一项是指向�
 - 点开头的项只镜像 `.bin` 和 `.bun`；`.cache`、`.vite` 这类缓存留给各 worktree 自己生成。
 - 根 `node_modules` 里写一个标记 `.wt-deps-mirror`，记下来源和锁文件哈希。
 
-实测（macOS，一个约 1,100 个包的 bun monorepo）：真实安装约 8.2 万个文件条目，镜像只有 128 个条目；镜像与真实安装的类型检查输出逐行相同。
+![worktree B 的 node_modules：.bun 软链到来源 A 的 .bun；相对软链接原样照抄；@scope 目录下探一层；工作区包的链接指向 worktree B 自己的源码；缓存不镜像；另有一个标记文件](docs/mirror.svg)
+
+图里是 bun 的 isolated 布局。yarn 1 的 hoisted 布局里，顶层的每个包是真实目录，各自软链到来源的绝对路径。
+
+实测（macOS，一个约 1,100 个包的 bun monorepo）：真实安装约 8.2 万个文件条目，镜像只有 128 个条目；搭一个镜像约 1 秒（三次实测 0.7、0.8、1.6 秒）；镜像与真实安装的类型检查输出逐行相同。
 
 ## 支持范围
 
@@ -49,6 +57,8 @@ wt-deps {ensure|detach|status} [--no-install] [path]
 - `wt-deps status`：输出一行 `mode=<none|real|mirror|building> source=<path|-> lockfile=<name|-> fresh=<yes|no|->`。
 
 ### 镜像来源怎么选
+
+![wt-deps ensure 的决定过程：锁文件不能镜像时做真实安装；能镜像时按顺序找来源，找到就搭浅镜像，找不到就真实安装并写安装戳](docs/flow.svg)
 
 来源必须与本 worktree 的锁文件逐字节相同，并且根 `node_modules` 是真实安装。按下面的顺序找，找到第一个就用：
 

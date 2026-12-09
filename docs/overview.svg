@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" role="img" aria-labelledby="t d">
+  <title id="t">每个 worktree 各装一份依赖，对比一份真实安装加浅镜像</title>
+  <desc id="d">左：三个 worktree 各有一份约 8.2 万个条目的 node_modules。右：worktree A 真实安装，worktree B 和 C 的 node_modules 各只有 128 个条目，用软链接指向 A。</desc>
+  <style>
+    text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+    .m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+    .bg{fill:#fff}
+    .panel{fill:#f7f8fa;stroke:#e7e7e7}
+    .h{fill:#191919;font-size:16px;font-weight:600}
+    .t{fill:#191919;font-size:13px}
+    .b{font-weight:600}
+    .f{fill:#191919;font-size:14px;font-weight:600}
+    .s{fill:#666;font-size:12px}
+    .real{fill:#3d434c}
+    .on{fill:#fff;font-size:12px}
+    .mir{fill:#fff;stroke:#257de0;stroke-width:1.5;stroke-dasharray:5 4}
+    .lk{stroke:#257de0;stroke-width:2;stroke-dasharray:5 4;fill:none}
+    .lkf{fill:#257de0}
+    @media (prefers-color-scheme:dark){
+      .bg{fill:#191919}
+      .panel{fill:#222;stroke:#303030}
+      .h,.t,.f{fill:#efefef}
+      .s{fill:#9c9c9c}
+      .real{fill:#c9cdd3}
+      .on{fill:#191919}
+      .mir{fill:#191919;stroke:#338ced}
+      .lk{stroke:#338ced}
+      .lkf{fill:#338ced}
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" class="lkf"/></marker>
+  </defs>
+  <rect class="bg" width="960" height="440" rx="14"/>
+
+  <!-- 左：各装一份 -->
+  <rect class="panel" x="24" y="24" width="444" height="392" rx="10"/>
+  <text class="h" x="246" y="58" text-anchor="middle">每个 worktree 各装一份</text>
+  <g text-anchor="middle">
+    <text class="t" x="104" y="96">worktree A</text>
+    <rect class="real" x="46" y="108" width="116" height="200" rx="8"/>
+    <text class="on m" x="104" y="204">node_modules</text>
+    <text class="on" x="104" y="224">约 8.2 万个条目</text>
+
+    <text class="t" x="246" y="96">worktree B</text>
+    <rect class="real" x="188" y="108" width="116" height="200" rx="8"/>
+    <text class="on m" x="246" y="204">node_modules</text>
+    <text class="on" x="246" y="224">约 8.2 万个条目</text>
+
+    <text class="t" x="388" y="96">worktree C</text>
+    <rect class="real" x="330" y="108" width="116" height="200" rx="8"/>
+    <text class="on m" x="388" y="204">node_modules</text>
+    <text class="on" x="388" y="224">约 8.2 万个条目</text>
+
+    <text class="f" x="246" y="352">3 份 ≈ 24.6 万个条目</text>
+    <text class="s" x="246" y="376">每开一个 worktree，就再写入约 8.2 万个条目</text>
+  </g>
+
+  <!-- 右：一份真实安装 + 浅镜像 -->
+  <rect class="panel" x="492" y="24" width="444" height="392" rx="10"/>
+  <text class="h" x="714" y="58" text-anchor="middle">一份真实安装 + 浅镜像</text>
+  <g text-anchor="middle">
+    <text class="t" x="580" y="96">worktree A（来源）</text>
+    <rect class="real" x="522" y="108" width="116" height="200" rx="8"/>
+    <text class="on m" x="580" y="204">node_modules</text>
+    <text class="on" x="580" y="224">约 8.2 万个条目</text>
+
+    <rect class="mir" x="716" y="108" width="196" height="88" rx="8"/>
+    <text class="t b" x="814" y="134">worktree B</text>
+    <text class="t m" x="814" y="156">node_modules</text>
+    <text class="s" x="814" y="177">128 个条目</text>
+
+    <rect class="mir" x="716" y="220" width="196" height="88" rx="8"/>
+    <text class="t b" x="814" y="246">worktree C</text>
+    <text class="t m" x="814" y="268">node_modules</text>
+    <text class="s" x="814" y="289">128 个条目</text>
+
+    <text class="s" x="678" y="142">软链接</text>
+    <text class="f" x="714" y="352">8.2 万 + 128 + 128 个条目</text>
+    <text class="s" x="714" y="376">新 worktree 约 1 秒有依赖（实测 0.7–1.6 秒）</text>
+  </g>
+  <line class="lk" x1="714" y1="152" x2="644" y2="152" marker-end="url(#a)"/>
+  <line class="lk" x1="714" y1="264" x2="644" y2="264" marker-end="url(#a)"/>
+</svg>

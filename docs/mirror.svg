@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 480" role="img" aria-labelledby="t d">
+  <title id="t">浅镜像的结构</title>
+  <desc id="d">worktree B 的 node_modules 是真实目录：.bun 软链到来源 A 的 .bun，相对软链接原样照抄，@scope 目录下探一层，工作区包的链接指向 worktree B 自己的源码，缓存不镜像，另有一个标记文件。</desc>
+  <style>
+    text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+    .m{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+    .bg{fill:#fff}
+    .panel{fill:#f7f8fa;stroke:#e7e7e7}
+    .h{fill:#191919;font-size:14px;font-weight:600}
+    .t{fill:#191919;font-size:13px}
+    .s{fill:#666;font-size:12px}
+    .row{fill:#fff;stroke:#c9cdd3;stroke-width:1.2}
+    .rowl{fill:#fff;stroke:#257de0;stroke-width:1.5;stroke-dasharray:5 4}
+    .rowm{fill:none;stroke:#c9cdd3;stroke-width:1.2;stroke-dasharray:2 4}
+    .real{fill:#3d434c}
+    .on{fill:#fff;font-size:13px}
+    .lk{stroke:#257de0;stroke-width:2;stroke-dasharray:5 4;fill:none}
+    .lkf{fill:#257de0}
+    @media (prefers-color-scheme:dark){
+      .bg{fill:#191919}
+      .panel{fill:#222;stroke:#303030}
+      .h,.t{fill:#efefef}
+      .s{fill:#9c9c9c}
+      .row{fill:#191919;stroke:#4a4f57}
+      .rowl{fill:#191919;stroke:#338ced}
+      .rowm{stroke:#4a4f57}
+      .real{fill:#c9cdd3}
+      .on{fill:#191919}
+      .lk{stroke:#338ced}
+      .lkf{fill:#338ced}
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" class="lkf"/></marker>
+  </defs>
+  <rect class="bg" width="960" height="480" rx="14"/>
+
+  <!-- 左：镜像 -->
+  <rect class="panel" x="24" y="24" width="500" height="432" rx="10"/>
+  <text class="h m" x="44" y="56">worktree-B/node_modules/</text>
+  <text class="s" x="504" y="56" text-anchor="end">镜像 · 真实目录 · 128 个条目</text>
+
+  <rect class="rowl" x="40" y="76" width="468" height="54" rx="8"/>
+  <text class="t m" x="56" y="99">.bun</text>
+  <text class="s" x="56" y="118">真实目录和文件：软链到来源的绝对路径</text>
+
+  <rect class="rowl" x="40" y="138" width="468" height="54" rx="8"/>
+  <text class="t m" x="56" y="161">react → .bun/react@19.1.0/node_modules/react</text>
+  <text class="s" x="56" y="180">相对软链接：原样照抄，经上面的 .bun 到达来源</text>
+
+  <rect class="row" x="40" y="200" width="468" height="54" rx="8"/>
+  <text class="t m" x="56" y="223">@types/</text>
+  <text class="s" x="56" y="242">@scope 目录：建成真实目录，下探一层，里面每一项按同样规则处理</text>
+
+  <rect class="rowl" x="40" y="262" width="468" height="54" rx="8"/>
+  <text class="t m" x="56" y="285">@acme/ui → ../../packages/ui</text>
+  <text class="s" x="56" y="304">工作区包的相对链接：照抄后指向 worktree B 自己的源码</text>
+
+  <rect class="rowm" x="40" y="324" width="468" height="54" rx="8"/>
+  <text class="t m" x="56" y="347">.cache/  .vite/  .tmp/</text>
+  <text class="s" x="56" y="366">其他点开头的项：不镜像，各 worktree 自己生成</text>
+
+  <rect class="row" x="40" y="386" width="468" height="54" rx="8"/>
+  <text class="t m" x="56" y="409">.wt-deps-mirror</text>
+  <text class="s" x="56" y="428">标记文件：记下来源路径和锁文件哈希</text>
+
+  <!-- 右上：来源 -->
+  <rect class="panel" x="644" y="24" width="292" height="300" rx="10"/>
+  <text class="h m" x="660" y="56">worktree-A/node_modules/</text>
+  <text class="s" x="660" y="76">来源 · 真实安装 · 约 8.2 万个条目</text>
+  <rect class="real" x="660" y="92" width="260" height="120" rx="8"/>
+  <text class="on m" x="790" y="148" text-anchor="middle">.bun/</text>
+  <text class="on" x="790" y="170" text-anchor="middle">所有包的实体</text>
+  <rect class="row" x="660" y="224" width="260" height="54" rx="8"/>
+  <text class="t m" x="676" y="247">.wt-deps-installed</text>
+  <text class="s" x="676" y="266">安装戳：这份依赖按哪个锁文件装的</text>
+  <text class="s" x="660" y="304">搭、拆镜像都不会写入或删除这里的内容</text>
+
+  <!-- 右下：worktree B 自己的源码 -->
+  <rect class="panel" x="644" y="356" width="292" height="100" rx="10"/>
+  <text class="h m" x="660" y="398">worktree-B/packages/ui/</text>
+  <text class="s" x="660" y="420">worktree B 自己的源码</text>
+
+  <!-- 链接 -->
+  <text class="s" x="584" y="94" text-anchor="middle">绝对路径</text>
+  <line class="lk" x1="510" y1="103" x2="656" y2="103" marker-end="url(#a)"/>
+  <path class="lk" d="M510 165H540V112" marker-end="url(#a)"/>
+  <text class="s" x="576" y="352" text-anchor="end">相对路径</text>
+  <path class="lk" d="M510 289H584V406H640" marker-end="url(#a)"/>
+</svg>
