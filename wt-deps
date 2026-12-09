@@ -1,0 +1,12 @@
+#!/bin/sh
+# 经软链接调用时先解析到真实位置，才能找到同目录的 wt_deps.py
+self=$0
+while [ -h "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+PY=/opt/homebrew/bin/python3; [ -x "$PY" ] || PY=/usr/bin/python3
+exec "$PY" -I "$(dirname "$self")/wt_deps.py" "$@"
